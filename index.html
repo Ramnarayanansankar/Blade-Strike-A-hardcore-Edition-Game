@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Blade Strike: Arcade Physics</title>
+    <style>
+        :root {
+            --bg-color: #0d1117;
+            --accent-color: #ff3366;
+            --text-main: #ffffff;
+            --text-dim: #a0a0a0;
+        }
+
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+        
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background-color: var(--bg-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        #gameCanvas {
+            display: block; width: 100%; height: 100%; z-index: 1;
+        }
+
+        /* Vignette overlay */
+        .vignette {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle, rgba(0,0,0,0) 40%, rgba(0,0,0,0.8) 100%);
+            pointer-events: none; z-index: 2;
+        }
+
+        /* UI Layer */
+        #uiLayer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 10; display: flex; flex-direction: column;
+        }
+
+        .screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
+        }
+
+        .screen.active {
+            opacity: 1; pointer-events: auto;
+        }
+
+        /* Main Menu */
+        #mainMenu { background: rgba(13, 17, 23, 0.85); backdrop-filter: blur(5px); }
+        .title {
+            font-size: 3.5rem; font-weight: 900; color: white; margin-bottom: 10px;
+            text-transform: uppercase; letter-spacing: 2px;
+            text-shadow: 0 0 10px rgba(255, 51, 102, 0.8), 0 0 20px rgba(255, 51, 102, 0.5);
+            animation: pulseText 2s infinite alternate; text-align: center;
+        }
+        @keyframes pulseText {
+            0% { text-shadow: 0 0 10px rgba(255, 51, 102, 0.8), 0 0 20px rgba(255, 51, 102, 0.5); transform: scale(1); }
+            100% { text-shadow: 0 0 15px rgba(255, 51, 102, 1), 0 0 30px rgba(255, 51, 102, 0.8); transform: scale(1.02); }
+        }
+
+        .btn {
+            background: linear-gradient(45deg, #ff3366, #ff6b3b);
+            border: none; border-radius: 30px; padding: 15px 40px; margin: 10px;
+            color: white; font-size: 1.2rem; font-weight: bold; cursor: pointer;
+            box-shadow: 0 5px 15px rgba(255, 51, 102, 0.4);
+            transition: transform 0.1s, box-shadow 0.1s; pointer-events: auto;
+            text-transform: uppercase; letter-spacing: 1px; min-width: 220px;
+        }
+        .btn:active { transform: scale(0.95); box-shadow: 0 2px 5px rgba(255, 51, 102, 0.4); }
+        .btn.secondary { background: linear-gradient(45deg, #4facfe, #00f2fe); box-shadow: 0 5px 15px rgba(0, 242, 254, 0.4); }
+
+        .stats { margin-top: 30px; color: var(--text-dim); font-size: 1rem; text-align: center;}
+        
+        /* HUD */
+        #hud { justify-content: space-between; padding: 20px; flex-direction: row; align-items: flex-start; pointer-events: none;}
+        .hud-left, .hud-right { display: flex; flex-direction: column; }
+        .hud-right { align-items: flex-end; }
+        .score-board { font-size: 2.5rem; font-weight: bold; color: white; text-shadow: 0 2px 4px rgba(0,0,0,0.5); }
+        .level-board { font-size: 1.2rem; color: var(--accent-color); font-weight: bold; text-transform: uppercase; letter-spacing: 2px;}
+        .combo-meter { font-size: 1.5rem; color: #ffeb3b; font-weight: bold; opacity: 0; transition: opacity 0.2s, transform 0.1s; text-shadow: 0 0 10px rgba(255, 235, 59, 0.5);}
+        .combo-meter.active { opacity: 1; transform: scale(1.1); }
+        
+        #knifeIcons { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
+        .k-icon { width: 12px; height: 30px; background: white; border-radius: 2px; opacity: 0.8; box-shadow: 0 0 5px rgba(255,255,255,0.5); transition: opacity 0.2s, transform 0.2s;}
+        .k-icon.used { opacity: 0.2; transform: scale(0.8); background: #555; box-shadow: none;}
+
+        /* Controls / Audio Toggle */
+        .controls { position: absolute; bottom: 20px; right: 20px; pointer-events: auto; display: flex; gap: 10px; z-index: 15;}
+        .icon-btn {
+            background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2);
+            color: white; border-radius: 50%; width: 45px; height: 45px; font-size: 1.2rem;
+            cursor: pointer; display: flex; align-items: center; justify-content: center;
+            backdrop-filter: blur(4px);
+        }
+
+        #bossWarning {
+            position: absolute; top: 30%; left: 50%; transform: translate(-50%, -50%);
+            color: #ff3366; font-size: 3rem; font-weight: 900; letter-spacing: 5px;
+            text-transform: uppercase; opacity: 0; text-shadow: 0 0 20px red;
+            pointer-events: none; z-index: 20;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+    <div class="vignette"></div>
+
+    <div id="uiLayer">
+        <div id="hud" class="screen">
+            <div class="hud-left">
+                <div class="score-board" id="scoreDisplay">0</div>
+                <div class="level-board" id="levelDisplay">STAGE 1</div>
+                <div id="knifeIcons"></div>
+            </div>
+            <div class="hud-right">
+                <div class="combo-meter" id="comboDisplay">2x COMBO</div>
+            </div>
+        </div>
+
+        <div id="mainMenu" class="screen active">
+            <div class="title">Blade<br>Strike</div>
+            <button class="btn" onclick="game.startGame('classic')">Classic Mode</button>
+            <button class="btn secondary" onclick="game.startGame('hardcore')">Hardcore Mode</button>
+            <div class="stats">
+                High Score: <span id="highScoreDisp">0</span><br>
+                Stage Record: <span id="highStageDisp">1</span>
+            </div>
+        </div>
+
+        <div id="gameOverScreen" class="screen">
+            <div class="title" style="font-size: 3rem; color: #ff3366; animation: none;">TARGET MISSED</div>
+            <div class="score-board" id="finalScore" style="margin: 20px 0;">0</div>
+            <button class="btn" onclick="game.resetToMenu()">Continue</button>
+        </div>
+
+        <div id="bossWarning">BOSS BATTLE</div>
+
+        <div class="controls">
+            <button class="icon-btn" id="audioToggle" onclick="game.audio.toggleMute()">🔊</button>
+        </div>
+    </div>
+
+<script>
+/**
+ * BLADE STRIKE: Optimized Engine & Game Logic
+ */
+
+// --- UTILITIES ---
+const MathUtils = {
+    lerp: (a, b, t) => a + (b - a) * t,
+    random: (min, max) => Math.random() * (max - min) + min,
+    randomInt: (min, max) => Math.floor(Math.random() * (max - min + 1)) + min,
+    distance: (x1, y1, x2, y2) => Math.hypot(x2 - x1, y2 - y1),
+    normalizeAngle: (angle) => {
+        let a = angle % (Math.PI * 2);
+        if (a < 0) a += Math.PI * 2;
+        return a;
+    },
+    angleDiff: (a1, a2) => {
+        let diff = Math.abs(a1 - a2) % (Math.PI * 2);
+        return diff > Math.PI ? (Math.PI * 2) - diff : diff;
+    }
+};
+
+// --- AUDIO SYSTEM ---
+class AudioManager {
+    constructor() {
+        this.ctx = null;
+        this.muted = false;
+        this.initialized = false;
+    }
+
+    init() {
+        if (this.initialized) return;
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioContext();
+        this.initialized = true;
+    }
+
+    toggleMute() {
+        this.muted = !this.muted;
+        document.getElementById('audioToggle').innerText = this.muted ? '🔇' : '🔊';
+    }
+
+    playTone(freq, type, duration, vol=0.1) {
+        if (this.muted || !this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+        gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start();
+        osc.stop(this.ctx.currentTime + duration);
+    }
+
+    playNoise(duration, vol=0.2) {
+        if (this.muted || !this.ctx) return;
+        const bufferSize = this.ctx.sampleRate * duration;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+        
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+        const gain = this.ctx.createGain();
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 1000;
+
+        gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+        
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        noise.start();
+    }
+
+    playThrow() { this.playTone(400, 'sine', 0.15, 0.05); }
+    playWoodHit() { this.playNoise(0.15, 0.4); this.playTone(150, 'triangle', 0.1, 0.2); }
+    playMetalHit() { this.playTone(1200, 'square', 0.1, 0.1); this.playTone(2000, 'sawtooth', 0.15, 0.1); }
+    playShatter() { this.playNoise(0.5, 0.6); this.playTone(100, 'square', 0.4, 0.3); }
+    playWin() {
+        setTimeout(() => this.playTone(400, 'sine', 0.1, 0.1), 0);
+        setTimeout(() => this.playTone(600, 'sine', 0.1, 0.1), 100);
+        setTimeout(() => this.playTone(800, 'sine', 0.3, 0.1), 200);
+    }
+}
+
+// --- PARTICLE SYSTEM ---
+class Particle {
+    constructor() { this.active = false; }
+    spawn(x, y, vx, vy, life, color, size, type='circle') {
+        this.x = x; this.y = y; this.vx = vx; this.vy = vy;
+        this.life = life; this.maxLife = life;
+        this.color = color; this.size = size; this.type = type;
+        this.active = true; this.angle = Math.random() * Math.PI * 2;
+        this.va = MathUtils.random(-0.2, 0.2);
+    }
+    update(dt) {
+        if (!this.active) return;
+        this.x += this.vx * dt * 60;
+        this.y += this.vy * dt * 60;
+        this.vy += 0.2 * dt * 60; 
+        this.angle += this.va * dt * 60;
+        this.life -= dt;
+        if (this.life <= 0) this.active = false;
+    }
+    draw(ctx) {
+        if (!this.active) return;
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.angle);
+        ctx.globalAlpha = Math.max(0, this.life / this.maxLife);
+        ctx.fillStyle = this.color;
+        
+        if (this.type === 'circle') {
+            ctx.beginPath(); ctx.arc(0, 0, this.size, 0, Math.PI*2); ctx.fill();
+        } else if (this.type === 'rect' || this.type === 'wood') {
+            ctx.fillRect(-this.size/2, -this.size, this.size, this.size*2);
+        } else if (this.type === 'spark') {
+            ctx.beginPath();
+            ctx.moveTo(0, -this.size); ctx.lineTo(this.size/4, 0);
+            ctx.lineTo(0, this.size); ctx.lineTo(-this.size/4, 0);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+}
+
+class ParticleManager {
+    constructor() {
+        this.pool = Array.from({length: 150}, () => new Particle()); // Reduced pool size for performance
+    }
+    emit(x, y, count, options) {
+        let spawned = 0;
+        for (let p of this.pool) {
+            if (!p.active) {
+                const angle = options.angle || MathUtils.random(0, Math.PI*2);
+                const spread = options.spread || Math.PI*2;
+                const a = angle + MathUtils.random(-spread/2, spread/2);
+                const speed = MathUtils.random(options.minSpeed || 2, options.maxSpeed || 8);
+                p.spawn(x, y, Math.cos(a)*speed, Math.sin(a)*speed, 
+                        MathUtils.random(options.minLife||0.5, options.maxLife||1.2), 
+                        options.color || '#fff', 
+                        MathUtils.random(options.minSize||2, options.maxSize||5), 
+                        options.type || 'circle');
+                spawned++;
+                if (spawned >= count) break;
+            }
+        }
+    }
+    update(dt) { this.pool.forEach(p => p.update(dt)); }
+    draw(ctx) { this.pool.forEach(p => p.draw(ctx)); }
+}
+
+// --- LOG CHUNKS ---
+class Chunk {
+    constructor(x, y, radius, startAngle, endAngle, color, type) {
+        this.x = x; this.y = y; this.radius = radius;
+        this.startAngle = startAngle; this.endAngle = endAngle;
+        this.color = color; this.type = type;
+        
+        const midAngle = (startAngle + endAngle) / 2;
+        const speed = MathUtils.random(5, 12);
+        this.vx = Math.cos(midAngle) * speed;
+        this.vy = Math.sin(midAngle) * speed - 5; 
+        this.va = MathUtils.random(-0.1, 0.1);
+        this.angle = 0;
+        this.active = true;
+    }
+    update(dt) {
+        this.x += this.vx * dt * 60;
+        this.y += this.vy * dt * 60;
+        this.vy += 0.4 * dt * 60;
+        this.angle += this.va * dt * 60;
+        if (this.y > window.innerHeight + this.radius) this.active = false;
+    }
+    draw(ctx) {
+        if (!this.active) return;
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.angle);
+        
+        if (this.type === 'wood' || this.type === 'boss') {
+            ctx.beginPath();
+            ctx.moveTo(0,0);
+            ctx.arc(0, 0, this.radius, this.startAngle, this.endAngle);
+            ctx.closePath();
+            ctx.fillStyle = this.color;
+            ctx.fill();
+            ctx.strokeStyle = '#2c1e16';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+}
+
+// --- ENTITIES ---
+class Knife {
+    constructor(game) {
+        this.game = game;
+        this.reset();
+        this.width = 12;
+        this.height = 60;
+    }
+    
+    reset() {
+        this.x = window.innerWidth / 2;
+        this.y = window.innerHeight - 100;
+        this.vy = 0;
+        this.state = 'ready'; 
+        this.angle = 0; 
+        this.trail = [];
+    }
+
+    throw() {
+        if (this.state === 'ready') {
+            this.state = 'flying';
+            this.vy = -35; 
+            this.game.audio.playThrow();
+        }
+    }
+
+    update(dt) {
+        if (this.state === 'flying') {
+            this.y += this.vy * dt * 60;
+            
+            // Trail optimization: Only keep a small trail
+            if(this.game.timeScale === 1.0) { // skip trail in slowmo to save frames
+                this.trail.push({x: this.x, y: this.y + this.height/2});
+                if (this.trail.length > 3) this.trail.shift();
+            }
+
+            const target = this.game.target;
+            const hitDistance = target.radius + this.height/2 - 10; 
+            
+            if (this.y - this.height/2 <= target.y + hitDistance) {
+                const hitAngle = Math.PI / 2;
+                const localHitAngle = MathUtils.normalizeAngle(hitAngle - target.angle);
+                
+                let crashed = false;
+                for (let k of target.knives) {
+                    const diff = MathUtils.angleDiff(localHitAngle, k.angle);
+                    const tolerance = (this.width / target.radius) * 1.5; 
+                    if (diff < tolerance) { crashed = true; break; }
+                }
+
+                if (crashed) {
+                    this.state = 'falling';
+                    this.vy = 15;
+                    this.vx = MathUtils.random(-5, 5);
+                    this.va = MathUtils.random(-0.2, 0.2);
+                    this.trail = []; // clear trail immediately
+                    this.game.handleCrash(this); 
+                } else {
+                    this.state = 'attached';
+                    this.angle = localHitAngle;
+                    this.y = target.y + hitDistance; 
+                    this.trail = [];
+                    target.addKnife(this);
+                    this.game.handleHit();
+                }
+            }
+        } else if (this.state === 'falling') {
+            this.y += this.vy * dt * 60;
+            this.x += (this.vx || 0) * dt * 60;
+            this.vy += 0.5 * dt * 60; 
+            this.angle += (this.va || 0) * dt * 60;
+        }
+    }
+
+    draw(ctx) {
+        ctx.save();
+        
+        if (this.state === 'attached') {
+            const target = this.game.target;
+            const drawAngle = target.angle + this.angle;
+            const r = target.radius - 10;
+            this.x = target.x + Math.cos(drawAngle) * r;
+            this.y = target.y + Math.sin(drawAngle) * r;
+            ctx.translate(this.x, this.y);
+            ctx.rotate(drawAngle + Math.PI/2); 
+        } else {
+            ctx.translate(this.x, this.y);
+            if (this.state === 'falling') ctx.rotate(this.angle);
+        }
+
+        if (this.state === 'flying' && this.trail.length > 0) {
+            ctx.beginPath();
+            ctx.moveTo(0, this.height/2);
+            for (let i = this.trail.length-1; i >=0; i--) {
+                ctx.lineTo(this.trail[i].x - this.x, this.trail[i].y - this.y);
+            }
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+        }
+
+        const w = this.width, h = this.height;
+        
+        // Fast render shapes instead of heavy gradients
+        ctx.fillStyle = '#cccccc';
+        ctx.beginPath();
+        ctx.moveTo(0, -h/2); 
+        ctx.lineTo(w/2, -h/4);
+        ctx.lineTo(w/2, h/4);
+        ctx.lineTo(-w/2, h/4);
+        ctx.lineTo(-w/2, -h/4);
+        ctx.closePath();
+        ctx.fill();
+        
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(0, -h/2);
+        ctx.lineTo(0, h/4);
+        ctx.lineTo(-w/2, h/4);
+        ctx.lineTo(-w/2, -h/4);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#333';
+        ctx.fillRect(-w/2 + 2, h/4, w - 4, h/4);
+        
+        ctx.fillStyle = '#ff3366';
+        ctx.fillRect(-w/2 + 2, h/4 + 4, w - 4, 4);
+        ctx.fillRect(-w/2 + 2, h/4 + 12, w - 4, 4);
+
+        ctx.fillStyle = '#888';
+        ctx.beginPath();
+        ctx.arc(0, h/2, w/2 - 1, 0, Math.PI*2);
+        ctx.fill();
+
+        ctx.restore();
+    }
+}
+
+class Target {
+    constructor(game) {
+        this.game = game;
+        this.x = window.innerWidth / 2;
+        this.y = window.innerHeight * 0.35;
+        this.radius = 80;
+        this.angle = 0;
+        this.knives = [];
+        this.chunks = [];
+        
+        this.colorBase = '#5c3a21';
+        this.colorLight = '#8b5a33';
+        this.type = 'wood'; 
+        
+        this.hitOffset = {x: 0, y: 0};
+        this.scale = 1;
+        
+        this.baseSpeed = 0.02;
+        this.targetSpeed = 0.02;
+        this.currentSpeed = 0.02;
+        this.patternTimer = 0;
+    }
+
+    setupLevel(levelData) {
+        this.knives = [];
+        this.chunks = [];
+        this.angle = 0;
+        this.type = levelData.isBoss ? 'boss' : 'wood';
+        if (this.type === 'boss') {
+            this.colorBase = '#2c3e50';
+            this.colorLight = '#e74c3c';
+            this.radius = 90;
+        } else {
+            this.colorBase = '#5c3a21';
+            this.colorLight = '#8b5a33';
+            this.radius = 80;
+        }
+
+        for (let i=0; i<levelData.preKnives; i++) {
+            let k = new Knife(this.game);
+            k.state = 'attached';
+            k.angle = (i * (Math.PI*2 / levelData.preKnives)) + MathUtils.random(-0.2, 0.2);
+            this.knives.push(k);
+        }
+    }
+
+    addKnife(knife) {
+        this.knives.push(knife);
+        this.hitOffset.y = -15;
+        this.scale = 0.95;
+    }
+
+    shatter() {
+        const numChunks = 6;
+        const slice = (Math.PI * 2) / numChunks;
+        for (let i = 0; i < numChunks; i++) {
+            this.chunks.push(new Chunk(this.x, this.y, this.radius, i * slice, (i+1) * slice, this.colorBase, this.type));
+        }
+        for (let k of this.knives) {
+            k.state = 'falling';
+            const worldAngle = this.angle + k.angle;
+            k.vx = Math.cos(worldAngle) * 10;
+            k.vy = Math.sin(worldAngle) * 10 - 5;
+            k.va = MathUtils.random(-0.3, 0.3);
+        }
+    }
+
+    update(dt, levelData) {
+        if (this.chunks.length > 0) {
+            this.chunks.forEach(c => c.update(dt));
+            this.knives.forEach(k => k.update(dt));
+            return;
+        }
+
+        this.hitOffset.y = MathUtils.lerp(this.hitOffset.y, 0, 0.2);
+        this.scale = MathUtils.lerp(this.scale, 1, 0.2);
+
+        this.patternTimer -= dt;
+        if (this.patternTimer <= 0) {
+            const patterns = levelData.patterns;
+            const p = patterns[MathUtils.randomInt(0, patterns.length-1)];
+            this.targetSpeed = p.speed;
+            this.patternTimer = p.duration;
+        }
+
+        this.currentSpeed = MathUtils.lerp(this.currentSpeed, this.targetSpeed, 0.05);
+        this.angle += this.currentSpeed * dt * 60;
+    }
+
+    draw(ctx) {
+        if (this.chunks.length > 0) {
+            this.chunks.forEach(c => c.draw(ctx));
+            this.knives.forEach(k => k.draw(ctx)); 
+            return;
+        }
+
+        ctx.save();
+        ctx.translate(this.x + this.hitOffset.x, this.y + this.hitOffset.y);
+        ctx.scale(this.scale, this.scale);
+        
+        // Fast fake shadow instead of native shadowBlur
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.beginPath();
+        ctx.arc(0, 15, this.radius, 0, Math.PI*2);
+        ctx.fill();
+
+        ctx.rotate(this.angle);
+
+        if (this.type === 'wood') {
+            ctx.beginPath();
+            ctx.arc(0, 0, this.radius, 0, Math.PI*2);
+            ctx.fillStyle = this.colorLight;
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+            ctx.lineWidth = 2;
+            for (let r = this.radius - 10; r > 10; r -= 15) { // less rings for speed
+                ctx.beginPath();
+                ctx.arc(0, 0, r + MathUtils.random(-1,1), 0, Math.PI*2);
+                ctx.stroke();
+            }
+
+            ctx.lineWidth = 12;
+            ctx.strokeStyle = this.colorBase;
+            ctx.beginPath();
+            ctx.arc(0, 0, this.radius - 4, 0, Math.PI*2);
+            ctx.stroke();
+            
+            ctx.fillStyle = 'rgba(0,0,0,0.15)'; // Fast highlight overlay
+            ctx.beginPath(); ctx.arc(0, 0, this.radius, 0, Math.PI*2); ctx.fill();
+
+        } else if (this.type === 'boss') {
+            ctx.beginPath(); ctx.arc(0, 0, this.radius, 0, Math.PI*2);
+            ctx.fillStyle = '#34495e'; ctx.fill();
+            
+            ctx.fillStyle = '#2c3e50';
+            for(let i=0; i<8; i++) {
+                ctx.rotate(Math.PI*2 / 8);
+                ctx.fillRect(this.radius-15, -10, 25, 20);
+            }
+            
+            ctx.beginPath(); ctx.arc(0, 0, this.radius/2, 0, Math.PI*2);
+            ctx.fillStyle = '#e74c3c'; ctx.fill();
+            ctx.lineWidth = 5; ctx.strokeStyle = '#c0392b'; ctx.stroke();
+        }
+
+        ctx.restore();
+        this.knives.forEach(k => k.draw(ctx));
+    }
+}
+
+// --- GAME LOGIC ---
+class Game {
+    constructor() {
+        this.canvas = document.getElementById('gameCanvas');
+        this.ctx = this.canvas.getContext('2d', {alpha: false});
+        this.audio = new AudioManager();
+        this.particles = new ParticleManager();
+        
+        this.state = 'menu'; 
+        this.mode = 'classic';
+        
+        this.level = 1;
+        this.score = 0;
+        this.highScore = parseInt(localStorage.getItem('bladeStrike_hs')) || 0;
+        this.highStage = parseInt(localStorage.getItem('bladeStrike_st')) || 1;
+        
+        this.knivesTotal = 0;
+        this.knivesLeft = 0;
+        this.combo = 0;
+        this.lastHitTime = 0;
+        
+        this.currentKnife = null;
+        this.flyingKnives = []; 
+        this.target = new Target(this);
+        
+        this.shakeTime = 0;
+        this.timeScale = 1.0;
+        
+        this.lastTime = performance.now();
+        
+        this.bindEvents();
+        this.resize();
+        this.updateUI();
+        
+        requestAnimationFrame((t) => this.loop(t));
+    }
+
+    bindEvents() {
+        window.addEventListener('resize', () => this.resize());
+        
+        const handleInput = (e) => {
+            if (e.type === 'keydown') {
+                if (e.code === 'Space' || e.key === ' ') {
+                    if (this.state === 'playing') e.preventDefault(); 
+                } else {
+                    return;
+                }
+            } else if (e.type === 'pointerdown') {
+                if (e.target.tagName === 'BUTTON') return; 
+            }
+            
+            this.audio.init(); 
+
+            if (this.state === 'playing') {
+                if (this.currentKnife && this.currentKnife.state === 'ready') {
+                    this.currentKnife.throw();
+                    this.flyingKnives.push(this.currentKnife); 
+                    this.knivesLeft--; 
+                    this.updateUI();
+                    this.spawnNextKnife();
+                }
+            }
+        };
+
+        this.canvas.addEventListener('pointerdown', handleInput);
+        window.addEventListener('keydown', handleInput);
+    }
+
+    resize() {
+        // PERFORMANCE: Cap device pixel ratio to 2 to prevent extreme lag on massive mobile screens
+        const dpr = Math.min(window.devicePixelRatio || 1, 2); 
+        this.canvas.width = window.innerWidth * dpr;
+        this.canvas.height = window.innerHeight * dpr;
+        this.ctx.scale(dpr, dpr);
+        
+        this.target.x = window.innerWidth / 2;
+        this.target.y = window.innerHeight * 0.35;
+        if (this.currentKnife && this.currentKnife.state === 'ready') {
+            this.currentKnife.x = window.innerWidth / 2;
+            this.currentKnife.y = window.innerHeight - 100;
+        }
+
+        // Pre-calculate gradient once to save loop performance
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        this.bgGrad = this.ctx.createRadialGradient(w/2, h/2, 0, w/2, h/2, Math.max(w, h));
+        this.bgGrad.addColorStop(0, '#1a202c');
+        this.bgGrad.addColorStop(1, '#000000');
+    }
+
+    setScreen(screenId) {
+        document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+        document.getElementById(screenId).classList.add('active');
+    }
+
+    updateUI() {
+        document.getElementById('highScoreDisp').innerText = this.highScore;
+        document.getElementById('highStageDisp').innerText = this.highStage;
+        document.getElementById('scoreDisplay').innerText = this.score;
+        document.getElementById('levelDisplay').innerText = (this.level % 5 === 0) ? 'BOSS STAGE' : `STAGE ${this.level}`;
+        
+        const iconsContainer = document.getElementById('knifeIcons');
+        iconsContainer.innerHTML = '';
+        for (let i = 0; i < this.knivesTotal; i++) {
+            const div = document.createElement('div');
+            div.className = 'k-icon' + (i >= this.knivesLeft ? ' used' : '');
+            iconsContainer.appendChild(div);
+        }
+
+        const comboDisp = document.getElementById('comboDisplay');
+        if (this.combo > 1) {
+            comboDisp.innerText = `${this.combo}x COMBO`;
+            comboDisp.classList.add('active');
+        } else {
+            comboDisp.classList.remove('active');
+        }
+    }
+
+    generateLevelData(level) {
+        const isBoss = level % 5 === 0;
+        let preKnives = Math.min(6, Math.floor(level / 3));
+        if (isBoss) preKnives = 0;
+
+        let totalK = 5 + Math.floor(level / 2);
+        if (isBoss) totalK += 5;
+        if (totalK > 15) totalK = 15;
+
+        let baseSpd = 0.02 + (level * 0.002);
+        if (this.mode === 'hardcore') baseSpd *= 1.5;
+
+        let patterns = [];
+        if (level < 3) {
+            patterns.push({speed: baseSpd, duration: 5});
+        } else if (level < 10) {
+            patterns.push({speed: baseSpd, duration: 2});
+            patterns.push({speed: -baseSpd * 0.5, duration: 1.5});
+        } else {
+            patterns.push({speed: baseSpd * 1.2, duration: 1});
+            patterns.push({speed: -baseSpd, duration: 2});
+            patterns.push({speed: baseSpd * 0.2, duration: 1});
+        }
+
+        if (isBoss) {
+            patterns = [
+                {speed: baseSpd * 1.5, duration: 1},
+                {speed: -baseSpd * 1.5, duration: 1},
+                {speed: baseSpd * 2, duration: 0.5}
+            ];
+        }
+
+        return { isBoss, preKnives, totalKnives: totalK, patterns };
+    }
+
+    startGame(mode) {
+        if (document.activeElement) document.activeElement.blur();
+        this.mode = mode;
+        this.level = 1;
+        this.score = 0;
+        this.combo = 0;
+        this.startLevel();
+    }
+
+    startLevel() {
+        this.state = 'playing';
+        this.setScreen('hud');
+        
+        const levelData = this.generateLevelData(this.level);
+        this.knivesTotal = levelData.totalKnives;
+        this.knivesLeft = this.knivesTotal;
+        
+        this.target.setupLevel(levelData);
+        this.flyingKnives = [];
+        this.currentKnife = new Knife(this);
+        
+        if (levelData.isBoss) {
+            const warning = document.getElementById('bossWarning');
+            warning.style.animation = 'pulseText 0.5s 3';
+            warning.style.opacity = 1;
+            this.audio.playTone(300, 'sawtooth', 0.5, 0.2);
+            setTimeout(() => warning.style.opacity = 0, 1500);
+        }
+        
+        this.updateUI();
+    }
+
+    spawnNextKnife() {
+        if (this.knivesLeft > 0) {
+            this.currentKnife = new Knife(this);
+        } else {
+            this.currentKnife = null;
+        }
+    }
+
+    handleHit() {
+        this.score += 10 + (this.combo * 5);
+        
+        const now = performance.now();
+        if (now - this.lastHitTime < 1000) {
+            this.combo++;
+        } else {
+            this.combo = 1;
+        }
+        this.lastHitTime = now;
+
+        this.audio.playWoodHit();
+        this.particles.emit(this.target.x, this.target.y + this.target.radius, 10, {
+            color: '#d35400', type: 'wood', angle: Math.PI/2, spread: Math.PI/2,
+            minSpeed: 3, maxSpeed: 8
+        });
+
+        this.updateUI();
+
+        const activeFlying = this.flyingKnives.filter(k => k.state === 'flying').length;
+        if (this.knivesLeft <= 0 && activeFlying === 0) {
+            this.levelComplete();
+        }
+    }
+
+    handleCrash(crashedKnife) {
+        this.state = 'over';
+        this.audio.playMetalHit();
+        this.shakeTime = 0.3;
+        
+        this.particles.emit(crashedKnife.x, crashedKnife.y - crashedKnife.height/2, 20, {
+            color: '#f1c40f', type: 'spark', angle: -Math.PI/2, spread: Math.PI,
+            minSpeed: 5, maxSpeed: 15
+        });
+
+        if (this.score > this.highScore) {
+            this.highScore = this.score;
+            localStorage.setItem('bladeStrike_hs', this.highScore);
+        }
+        if (this.level > this.highStage) {
+            this.highStage = this.level;
+            localStorage.setItem('bladeStrike_st', this.highStage);
+        }
+
+        setTimeout(() => {
+            document.getElementById('finalScore').innerText = `SCORE: ${this.score}`;
+            this.setScreen('gameOverScreen');
+        }, 1500);
+    }
+
+    levelComplete() {
+        this.state = 'transition';
+        this.combo = 0;
+        this.target.shatter();
+        this.audio.playShatter();
+        this.audio.playWin();
+        
+        this.shakeTime = 0.4;
+        this.timeScale = 0.3;
+        
+        this.particles.emit(this.target.x, this.target.y, 30, {
+            color: this.target.type === 'wood' ? '#8b5a33' : '#e74c3c',
+            type: this.target.type, spread: Math.PI*2,
+            minSpeed: 2, maxSpeed: 12, minSize: 3, maxSize: 8
+        });
+
+        setTimeout(() => {
+            this.timeScale = 1.0;
+            this.level++;
+            this.startLevel();
+        }, 2000); 
+    }
+
+    resetToMenu() {
+        if (document.activeElement) document.activeElement.blur();
+        this.updateUI();
+        this.setScreen('mainMenu');
+        this.state = 'menu';
+        this.target.setupLevel({isBoss: false, preKnives: 0, totalKnives: 0, patterns: [{speed: 0.02, duration: 99}]});
+        this.flyingKnives = [];
+        this.currentKnife = null;
+    }
+
+    loop(timestamp) {
+        let dt = (timestamp - this.lastTime) / 1000;
+        if (dt > 0.1) dt = 0.1; // Cap dt to prevent massive jumps if tab is unfocused
+        this.lastTime = timestamp;
+        
+        const scaledDt = dt * this.timeScale;
+
+        this.update(scaledDt);
+        this.draw();
+
+        requestAnimationFrame((t) => this.loop(t));
+    }
+
+    update(dt) {
+        this.particles.update(dt);
+        
+        if (this.shakeTime > 0) {
+            this.shakeTime -= dt;
+        }
+
+        if (this.state === 'playing' || this.state === 'transition' || this.state === 'over') {
+            this.target.update(dt, this.state === 'playing' ? this.generateLevelData(this.level) : null);
+            if (this.currentKnife) this.currentKnife.update(dt);
+            this.flyingKnives.forEach(k => k.update(dt));
+            
+            // Periodically clean up memory to prevent array from growing indefinitely
+            this.flyingKnives = this.flyingKnives.filter(k => k.state === 'flying' || k.state === 'falling');
+        } else if (this.state === 'menu') {
+            this.target.angle += 0.01 * dt * 60;
+        }
+    }
+
+    draw() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+
+        // Use cached gradient instead of recreating every frame
+        this.ctx.fillStyle = this.bgGrad;
+        this.ctx.fillRect(0, 0, w, h);
+
+        this.ctx.save();
+        
+        if (this.shakeTime > 0) {
+            const mag = (this.shakeTime / 0.3) * 15;
+            this.ctx.translate(MathUtils.random(-mag, mag), MathUtils.random(-mag, mag));
+        }
+
+        this.particles.draw(this.ctx);
+        this.target.draw(this.ctx);
+        this.flyingKnives.forEach(k => k.draw(this.ctx));
+        if (this.currentKnife && this.currentKnife.state === 'ready') this.currentKnife.draw(this.ctx);
+
+        this.ctx.restore();
+    }
+}
+
+// Init Game on load
+let game;
+window.onload = () => {
+    game = new Game();
+};
+
+</script>
+</body>
+</html>
